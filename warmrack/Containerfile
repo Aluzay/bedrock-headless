@@ -1,0 +1,4 @@
+FROM offload/base
+RUN apt-get update && apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgl1 libgles2 \
+      libgl1-mesa-dri libcurl4t64 libssl3t64 zlib1g \
+ && rm -rf /var/lib/apt/lists/*

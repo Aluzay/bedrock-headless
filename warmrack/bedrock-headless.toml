@@ -1,0 +1,23 @@
+# Use from an MCP client: {"command": "warmrack", "args": ["mcp", "bedrock-headless"]}
+# First time, download the game into the volume: warmrack mcp bedrock-headless --prepare
+description = "Minecraft Bedrock off-screen (bedrock-headless)"
+environment = "bedrock-headless"
+command = ["/opt/bedrock-headless/bedrock-headless", "mcp"]
+prepare = ["/opt/bedrock-headless/bedrock-headless", "download"]
+
+[data]
+bedrock-headless = "/data"
+bedrock-headless-bin = "/opt/bedrock-headless"
+
+[volumes]
+bedrock-headless-game = "/game"
+
+[env]
+BEDROCK_HEADLESS_DIR = "/data"
+BEDROCK_HEADLESS_GAME_DIR = "/game"
+BEDROCK_HEADLESS_CLIENT = "/opt/bedrock-headless/mcpelauncher-client"
+
+[resources]
+cpu = 2
+cpu_max = 8
+mem = "3G"

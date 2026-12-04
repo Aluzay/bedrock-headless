@@ -1,0 +1,6 @@
+[data.bedrock-headless]
+path = "~/.config/bedrock-headless"
+exclude = ["versions/**", "mods/**", "data/**"]
+
+[data.bedrock-headless-bin]
+path = "~/Projects/bedrock-headless/dist"
