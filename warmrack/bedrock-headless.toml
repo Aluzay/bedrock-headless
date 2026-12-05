@@ -10,11 +10,12 @@ bedrock-headless = "/data"
 bedrock-headless-bin = "/opt/bedrock-headless"
 
 [volumes]
-bedrock-headless-game = "/game"
+bedrock-headless-game = "/game:ro"   # shared by every session; only --prepare writes it
 
 [env]
 BEDROCK_HEADLESS_DIR = "/data"
 BEDROCK_HEADLESS_GAME_DIR = "/game"
+BEDROCK_HEADLESS_PLAY_DIR = "/tmp/bedrock-play"
 BEDROCK_HEADLESS_CLIENT = "/opt/bedrock-headless/mcpelauncher-client"
 
 [resources]

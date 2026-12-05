@@ -53,6 +53,8 @@ data/             the game's own data: worlds, settings
 ```toml
 client = "mcpelauncher-client"  # the game client
 game_dir = "/game"              # put versions/, mods/ and data/ elsewhere (default: this folder)
+play_dir = "/tmp/play"          # the default client's settings, logs and worlds (default: GAME_DIR/data);
+                                # set it when game_dir is shared read-only by several sessions
 version = "1.26.60.4"           # default: the newest downloaded
 width = 640
 height = 360

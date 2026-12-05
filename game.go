@@ -41,8 +41,8 @@ func launch(cfg *config, o launchOptions) (*instance, error) {
 	if o.version == "" || !contains(versions, o.version) {
 		return nil, fmt.Errorf("version %q is not downloaded (have: %s); run bedrock-headless download", o.version, strings.Join(versions, ", "))
 	}
-	if o.dataDir == "" || o.dataDir == cfg.game("data") {
-		o.dataDir = cfg.game("data")
+	if o.dataDir == "" || o.dataDir == cfg.playDir {
+		o.dataDir = cfg.playDir
 		if err := os.MkdirAll(o.dataDir, 0o700); err != nil {
 			return nil, err
 		}
@@ -87,7 +87,7 @@ func launch(cfg *config, o launchOptions) (*instance, error) {
 			inst.addLog(s.Text())
 		}
 		cmd.Wait()
-		if o.dataDir == cfg.game("data") {
+		if o.dataDir == cfg.playDir {
 			if err := saveAccountOptions(cfg, o.dataDir); err != nil {
 				inst.addLog("bedrock-headless: cannot save account options: " + err.Error())
 			}

@@ -12,6 +12,7 @@ import (
 type config struct {
 	dir     string
 	gameDir string
+	playDir string
 	client  string
 	version string
 	account string
@@ -38,7 +39,7 @@ func loadConfig(dir string) (*config, error) {
 		return nil, err
 	}
 	env := func(key string) string { return os.Getenv("BEDROCK_HEADLESS_" + strings.ToUpper(key)) }
-	for _, key := range []string{"client", "game_dir", "version", "account", "width", "height", "fps_cap"} {
+	for _, key := range []string{"client", "game_dir", "play_dir", "version", "account", "width", "height", "fps_cap"} {
 		v, ok := kv[key]
 		if e := env(key); e != "" {
 			v, ok = e, true
@@ -51,6 +52,8 @@ func loadConfig(dir string) (*config, error) {
 			c.client = v
 		case "game_dir":
 			c.gameDir = v
+		case "play_dir":
+			c.playDir = v
 		case "version":
 			c.version = v
 		case "account":
@@ -65,6 +68,11 @@ func loadConfig(dir string) (*config, error) {
 	}
 	if !filepath.IsAbs(c.gameDir) {
 		c.gameDir = filepath.Join(dir, c.gameDir)
+	}
+	if c.playDir == "" {
+		c.playDir = c.game("data")
+	} else if !filepath.IsAbs(c.playDir) {
+		c.playDir = filepath.Join(dir, c.playDir)
 	}
 	return c, nil
 }
