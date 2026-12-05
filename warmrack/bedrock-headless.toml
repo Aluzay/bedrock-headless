@@ -13,6 +13,9 @@ bedrock-headless-bin = "/opt/bedrock-headless"
 [volumes]
 bedrock-headless-game = "/game:ro"   # shared by every session; only --prepare writes it
 
+[caches]
+bedrock-packs = "/tmp/bedrock-play/minecraftpe/packcache"   # servers' resource packs, kept for the next sessions
+
 [env]
 BEDROCK_HEADLESS_DIR = "/data"
 BEDROCK_HEADLESS_GAME_DIR = "/game"
