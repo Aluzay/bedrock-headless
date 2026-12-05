@@ -58,16 +58,20 @@ play_dir = "/tmp/play"          # the default client's settings, logs and worlds
 version = "1.26.60.4"           # default: the newest downloaded
 width = 640
 height = 360
-fps_cap = 5                     # frames per second; the game still ticks at full speed
+fps_cap = 5                     # frames per second; join lifts the cap while it loads
 account = "me"                  # set by account use
 ```
 
 ## MCP tools
 
 `launch` `stop` `list` `state` `screenshot` `key` `hold_key` `type` `chat` `look` `click` `mouse_move_to`
-`scroll` `join` `open_uri` `set_fps` `wait` `log`. Every tool takes an optional `instance`;
-`join` connects to a server (`play.example.net` or `host:port`); `launch` takes `server` to join
-right after the menu loads. `launch` with its own `data_dir` runs another bot with its own login.
+`scroll` `join` `speech` `open_uri` `set_fps` `wait` `log`. Every tool takes an optional `instance`.
+`launch` with `server` (`play.example.net` or `host:port`) starts the game and joins in one call;
+`join` does the same from the main menu. Both answer the prompts on the way in (Unknown External
+Server, Online play is not rated, Trust this server?, resource packs) and return once the player is
+in the world, or a screenshot of where it stopped. They know which prompt is up from the game's own
+screen reader, which bedrock-headless turns on; `speech` shows what it said. `launch` with its own
+`data_dir` runs another bot with its own login.
 
 ```json
 { "mcpServers": { "minecraft": { "command": "bedrock-headless", "args": ["mcp"] } } }

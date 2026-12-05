@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/url"
 	"sync"
 	"time"
 )
@@ -30,13 +28,26 @@ func (a args) num(k string, d float64) float64 {
 }
 func (a args) has(k string) bool { _, ok := a[k]; return ok }
 
+const joinTimeout = 150 * time.Second
+
 const instanceProp = `"instance":{"type":"string","description":"Instance id; defaults to the most recently launched"}`
 
 var tools = []tool{
-	{"launch", "Start a Minecraft Bedrock client off-screen with the agent socket attached", `"id":{"type":"string","description":"Instance id, unique per running client (default main)"},"version":{"type":"string","description":"Downloaded game version; defaults to the newest"},"data_dir":{"type":"string","description":"Separate data dir (own Xbox login, worlds, settings) for running several bots"},"width":{"type":"integer"},"height":{"type":"integer"},"fps_cap":{"type":"integer","description":"Render cap; the game ticks at full speed regardless"},"wait_for_menu":{"type":"boolean","description":"Block until the main menu takes input (~30 s); default true"},"server":{"type":"string","description":"Join this server (host or host:port) once the menu is up"}`, (*server).launch},
+	{"launch", "Start a Minecraft Bedrock client off-screen with the agent socket attached", `"id":{"type":"string","description":"Instance id, unique per running client (default main)"},"version":{"type":"string","description":"Downloaded game version; defaults to the newest"},"data_dir":{"type":"string","description":"Separate data dir (own Xbox login, worlds, settings) for running several bots"},"width":{"type":"integer"},"height":{"type":"integer"},"fps_cap":{"type":"integer","description":"Render cap; the game ticks at full speed regardless"},"wait_for_menu":{"type":"boolean","description":"Block until the main menu is up (~25 s); default true"},"server":{"type":"string","description":"Join this server (host or host:port) and return once in the world, as join does"}`, (*server).launch},
 	{"stop", "Quit a running client (in-game quit, killed after 35 s)", instanceProp, (*server).stop},
 	{"list", "List downloaded game versions and running instances", ``, (*server).list},
-	{"state", "Window size, focus, measured fps and cursor lock", instanceProp, func(s *server, a args) (any, error) { return s.call(a, "state", nil) }},
+	{"state", "Window size, focus, measured fps, cursor lock (locked = in the world) and client memory", instanceProp, func(s *server, a args) (any, error) {
+		inst, err := s.pick(a)
+		if err != nil {
+			return nil, err
+		}
+		st, err := inst.sock.call("state", nil)
+		if err != nil {
+			return nil, err
+		}
+		st["rss_mb"], st["peak_rss_mb"] = inst.memMB()
+		return st, nil
+	}},
 	{"screenshot", "Capture the current frame as PNG", instanceProp + `,"width":{"type":"integer","description":"Downscale to this width (aspect kept); default = window size"}`, (*server).screenshot},
 	{"key", "Press a key (tap by default; use action press/release to hold across calls)", instanceProp + `,"key":{"type":"string","description":"a-z, 0-9, f1-f12, space, enter, escape, tab, shift, ctrl, alt, up/down/left/right, ..."},"action":{"type":"string","enum":["tap","press","release"]},"hold_ms":{"type":"integer"},"mods":{"type":"array","items":{"type":"string","enum":["shift","ctrl","alt","super"]}}`, (*server).key},
 	{"hold_key", "Hold a key for a duration (walk: w/a/s/d, jump: space, sneak: shift, sprint: ctrl)", instanceProp + `,"key":{"type":"string"},"ms":{"type":"integer","minimum":1,"maximum":60000}`, (*server).holdKey},
@@ -48,12 +59,15 @@ var tools = []tool{
 	{"click", "Click at coordinates in the last screenshot's pixels (or at the last position). left = attack/break, right = use/place", instanceProp + `,"button":{"type":"string","enum":["left","right","middle"]},"x":{"type":"number"},"y":{"type":"number"},"action":{"type":"string","enum":["tap","press","release"]},"hold_ms":{"type":"integer"}`, (*server).click},
 	{"mouse_move_to", "Move the cursor to coordinates in the last screenshot's pixels (menus; in-world use look)", instanceProp + `,"x":{"type":"number"},"y":{"type":"number"}`, (*server).mouseMoveTo},
 	{"scroll", "Scroll the mouse wheel (hotbar, lists)", instanceProp + `,"dy":{"type":"number"}`, func(s *server, a args) (any, error) { return s.call(a, "scroll", map[string]any{"dy": a.num("dy", 0)}) }},
-	{"join", "Join a server (host or host:port, default port 19132) from the main menu, accept the Unknown External Server prompt and wait until in the world; after 60 s it returns a screenshot of any prompt left. On Trust this server? click Trust and Join (grey), not the green Don't Trust", instanceProp + `,"address":{"type":"string"}`, func(s *server, a args) (any, error) {
+	{"join", "Join a server (host or host:port, default port 19132) from the main menu. Answers the prompts on the way in (Unknown External Server, Online play is not rated, Trust this server?, resource packs) and returns once the player is in the world; on failure it returns a screenshot and what the screen reader said", instanceProp + `,"address":{"type":"string"}`, func(s *server, a args) (any, error) {
 		inst, err := s.pick(a)
 		if err != nil {
 			return nil, err
 		}
-		return inst.join(a.str("address"))
+		return inst.joinResult(inst.join(a.str("address"), joinTimeout))
+	}},
+	{"speech", "What the game's screen reader said: dialog titles, messages and the focused button, newest last", instanceProp + `,"since":{"type":"integer","description":"Only lines after this seq (from an earlier call)"}`, func(s *server, a args) (any, error) {
+		return s.call(a, "speech", map[string]any{"since": a.num("since", 0)})
 	}},
 	{"open_uri", "Send a raw minecraft: URI to the game (deep links: servers, worlds, marketplace)", instanceProp + `,"uri":{"type":"string","description":"Must start with minecraft:"}`, func(s *server, a args) (any, error) { return s.call(a, "uri", map[string]any{"uri": a.str("uri")}) }},
 	{"set_fps", "Change the render cap at runtime (0 = uncapped)", instanceProp + `,"cap":{"type":"integer","minimum":0}`, func(s *server, a args) (any, error) { return s.call(a, "fps", map[string]any{"cap": a.num("cap", 0)}) }},
@@ -61,12 +75,18 @@ var tools = []tool{
 		time.Sleep(time.Duration(a.num("ms", 1000)) * time.Millisecond)
 		return map[string]any{"ok": true}, nil
 	}},
-	{"log", "Recent client log lines", instanceProp + `,"lines":{"type":"integer","minimum":1,"maximum":500}`, func(s *server, a args) (any, error) {
-		inst, err := s.pick(a)
-		if err != nil {
-			return nil, err
+	{"log", "Recent client log lines, also after the client exited", instanceProp + `,"lines":{"type":"integer","minimum":1,"maximum":2000},"grep":{"type":"string","description":"Only lines containing this text"}`, func(s *server, a args) (any, error) {
+		s.mu.Lock()
+		id := a.str("instance")
+		if id == "" {
+			id = s.current
 		}
-		return inst.tail(int(a.num("lines", 50))), nil
+		inst := s.insts[id]
+		s.mu.Unlock()
+		if inst == nil {
+			return nil, errors.New("no instance; call launch first")
+		}
+		return inst.grep(a.str("grep"), int(a.num("lines", 50))), nil
 	}},
 }
 
@@ -233,13 +253,14 @@ func (s *server) launch(a args) (any, error) {
 	s.mu.Lock()
 	s.insts[id], s.current = inst, id
 	s.mu.Unlock()
-	if wait, ok := a["wait_for_menu"].(bool); !ok || wait || a.str("server") != "" {
-		if err := inst.waitForMenu(); err != nil {
+	addr := a.str("server")
+	if wait, ok := a["wait_for_menu"].(bool); !ok || wait || addr != "" {
+		if err := inst.waitForMenu(120 * time.Second); err != nil {
 			return nil, err
 		}
 	}
-	if addr := a.str("server"); addr != "" {
-		return inst.join(addr)
+	if addr != "" {
+		return inst.joinResult(inst.join(addr, joinTimeout))
 	}
 	st, err := inst.sock.call("state", nil)
 	if err != nil {
@@ -395,37 +416,4 @@ func (s *server) mouseMoveTo(a args) (any, error) {
 		return nil, err
 	}
 	return inst.sock.call("mouse_pos", map[string]any{"x": a.num("x", 0) * inst.scale, "y": a.num("y", 0) * inst.scale})
-}
-
-// join opens the connect deep link and accepts the "Unknown External Server" prompt with Enter.
-// Later prompts can't be told apart from screens where Enter does harm (Enter on the main menu
-// opens Play), so if the cursor doesn't lock (in the world) in time the agent gets a screenshot.
-func (i *instance) join(addr string) (any, error) {
-	if _, err := i.sock.call("uri", map[string]any{"uri": joinURI(addr)}); err != nil {
-		return nil, err
-	}
-	time.Sleep(3 * time.Second)
-	if _, err := i.sock.call("key", map[string]any{"key": "enter", "action": "tap", "hold_ms": 60}); err != nil {
-		return nil, err
-	}
-	deadline := time.Now().Add(60 * time.Second)
-	for time.Now().Before(deadline) {
-		time.Sleep(2 * time.Second)
-		st, err := i.sock.call("state", nil)
-		if err != nil {
-			return nil, err
-		}
-		if locked, _ := st["cursor_locked"].(bool); locked {
-			return map[string]any{"joined": addr}, nil
-		}
-	}
-	return i.screenshot(map[string]any{}, "Not in the world yet. Answer the prompt: green button for resource packs or ratings, but on Trust this server? click Trust and Join (grey), since green is Don't Trust. Then use state or screenshot. ")
-}
-
-func joinURI(addr string) string {
-	host, port := addr, "19132"
-	if h, p, err := net.SplitHostPort(addr); err == nil {
-		host, port = h, p
-	}
-	return "minecraft://connect/?serverUrl=" + url.QueryEscape(host) + "&serverPort=" + url.QueryEscape(port)
 }

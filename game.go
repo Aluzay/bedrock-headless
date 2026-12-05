@@ -23,9 +23,23 @@ type instance struct {
 	sock    *agentSocket
 	done    chan struct{}
 	scale   float64
+	fpsCap  int
 
-	mu  sync.Mutex
-	log []string
+	mu      sync.Mutex
+	log     []string
+	lastLog string
+}
+
+// playOptions skip the once-per-launch "Online play is not rated" and "Unknown External Server"
+// prompts and turn on the UI screen reader, whose lines (MainActivity.startTextToSpeech) tell join
+// which dialog is up.
+var playOptions = map[string]string{
+	"do_not_show_multiplayer_online_safety_warning": "1",
+	"do_not_show_multiplayer_ip_safety_warning":     "1",
+	"ui_text_to_speech":                             "1",
+	"chat_text_to_speech":                           "0",
+	"monitor_platform_text_to_speech":               "0",
+	"text_to_speech_discovered":                     "1",
 }
 
 type launchOptions struct {
@@ -52,6 +66,9 @@ func launch(cfg *config, o launchOptions) (*instance, error) {
 	} else if err := os.MkdirAll(o.dataDir, 0o700); err != nil {
 		return nil, err
 	}
+	if err := mergeOptions(filepath.Join(o.dataDir, optionsFile), playOptions); err != nil {
+		return nil, err
+	}
 	sockDir, err := os.MkdirTemp("", "bedrock-headless-")
 	if err != nil {
 		return nil, err
@@ -71,7 +88,7 @@ func launch(cfg *config, o launchOptions) (*instance, error) {
 	}
 	cmd := exec.Command(cfg.client, args...)
 	cmd.Env = append(os.Environ(), "MCPELAUNCHER_CREDENTIALS_HELPER="+self, "BEDROCK_HEADLESS_DIR="+cfg.dir, "MCPELAUNCHER_DISABLE_TELEMETRY=1")
-	inst := &instance{id: o.id, version: o.version, dataDir: o.dataDir, cmd: cmd, done: make(chan struct{}), scale: 1}
+	inst := &instance{id: o.id, version: o.version, dataDir: o.dataDir, cmd: cmd, done: make(chan struct{}), scale: 1, fpsCap: o.fpsCap}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -114,12 +131,22 @@ func launch(cfg *config, o launchOptions) (*instance, error) {
 	}
 }
 
+// addLog drops a line that repeats the previous one apart from its timestamp: the game logs some
+// warnings several times a second, which would push everything else out.
 func (i *instance) addLog(line string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	msg := line
+	if _, rest, ok := strings.Cut(line, " "); ok {
+		msg = rest
+	}
+	if msg == i.lastLog {
+		return
+	}
+	i.lastLog = msg
 	i.log = append(i.log, line)
-	if len(i.log) > 500 {
-		i.log = i.log[len(i.log)-500:]
+	if len(i.log) > 2000 {
+		i.log = i.log[len(i.log)-2000:]
 	}
 }
 
@@ -129,6 +156,47 @@ func (i *instance) tail(n int) string {
 	return strings.Join(i.log[max(0, len(i.log)-n):], "\n")
 }
 
+func (i *instance) grep(text string, n int) string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	var out []string
+	for _, l := range i.log {
+		if strings.Contains(l, text) {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out[max(0, len(out)-n):], "\n")
+}
+
+// exitErr explains a failed socket call by the client's exit, which closes the socket.
+func (i *instance) exitErr(err error) error {
+	select {
+	case <-i.done:
+		return fmt.Errorf("the client exited (%s)\n%s", i.cmd.ProcessState, i.tail(20))
+	case <-time.After(time.Second):
+		return err
+	}
+}
+
+// memMB reads the client's current and peak resident memory.
+func (i *instance) memMB() (rss, peak int) {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", i.cmd.Process.Pid))
+	if err != nil {
+		return 0, 0
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		k, v, _ := strings.Cut(l, ":")
+		kb, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(v), " kB"))
+		switch k {
+		case "VmRSS":
+			rss = kb / 1024
+		case "VmHWM":
+			peak = kb / 1024
+		}
+	}
+	return rss, peak
+}
+
 func (i *instance) alive() bool {
 	select {
 	case <-i.done:
@@ -136,29 +204,6 @@ func (i *instance) alive() bool {
 	default:
 		return true
 	}
-}
-
-// waitForMenu waits for the first frames, then for the main menu to take input (about 20 s
-// later), then hovers twice: the menu swallows the first press after it leaves keyboard mode.
-func (i *instance) waitForMenu() error {
-	deadline := time.Now().Add(120 * time.Second)
-	var st map[string]any
-	for time.Now().Before(deadline) {
-		var err error
-		if st, err = i.sock.call("state", nil); err == nil && num(st["fps"]) > 0 {
-			break
-		}
-		if !i.alive() {
-			return fmt.Errorf("client exited\n%s", i.tail(20))
-		}
-		time.Sleep(time.Second)
-	}
-	time.Sleep(20 * time.Second)
-	for _, x := range []float64{600, 640} {
-		i.sock.call("mouse_pos", map[string]any{"x": x, "y": 400})
-		time.Sleep(time.Second)
-	}
-	return nil
 }
 
 func (i *instance) stop(grace time.Duration) {

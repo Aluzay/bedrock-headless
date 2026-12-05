@@ -4,6 +4,7 @@ description = "Minecraft Bedrock off-screen (bedrock-headless)"
 environment = "bedrock-headless"
 command = ["/opt/bedrock-headless/bedrock-headless", "mcp"]
 prepare = ["/opt/bedrock-headless/bedrock-headless", "download"]
+network = "client"  # play from this machine's network (its IP, localhost proxies such as Lunar dev)
 
 [data]
 bedrock-headless = "/data"
@@ -21,4 +22,4 @@ BEDROCK_HEADLESS_CLIENT = "/opt/bedrock-headless/mcpelauncher-client"
 [resources]
 cpu = 2
 cpu_max = 8
-mem = "3G"
+mem = "4G"   # the client holds about 3.2 GB in a big server such as Zeqa
