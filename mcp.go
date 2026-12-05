@@ -48,7 +48,7 @@ var tools = []tool{
 	{"click", "Click at coordinates in the last screenshot's pixels (or at the last position). left = attack/break, right = use/place", instanceProp + `,"button":{"type":"string","enum":["left","right","middle"]},"x":{"type":"number"},"y":{"type":"number"},"action":{"type":"string","enum":["tap","press","release"]},"hold_ms":{"type":"integer"}`, (*server).click},
 	{"mouse_move_to", "Move the cursor to coordinates in the last screenshot's pixels (menus; in-world use look)", instanceProp + `,"x":{"type":"number"},"y":{"type":"number"}`, (*server).mouseMoveTo},
 	{"scroll", "Scroll the mouse wheel (hotbar, lists)", instanceProp + `,"dy":{"type":"number"}`, func(s *server, a args) (any, error) { return s.call(a, "scroll", map[string]any{"dy": a.num("dy", 0)}) }},
-	{"join", "Join a server (host or host:port, default port 19132) from the main menu, accept the trust prompt and wait until in the world; after 60 s it returns a screenshot of any prompt left", instanceProp + `,"address":{"type":"string"}`, func(s *server, a args) (any, error) {
+	{"join", "Join a server (host or host:port, default port 19132) from the main menu, accept the Unknown External Server prompt and wait until in the world; after 60 s it returns a screenshot of any prompt left. On Trust this server? click Trust and Join (grey), not the green Don't Trust", instanceProp + `,"address":{"type":"string"}`, func(s *server, a args) (any, error) {
 		inst, err := s.pick(a)
 		if err != nil {
 			return nil, err
@@ -419,7 +419,7 @@ func (i *instance) join(addr string) (any, error) {
 			return map[string]any{"joined": addr}, nil
 		}
 	}
-	return i.screenshot(map[string]any{}, "Not in the world yet. Answer the prompt (click its green button for resource packs or ratings), then use state or screenshot. ")
+	return i.screenshot(map[string]any{}, "Not in the world yet. Answer the prompt: green button for resource packs or ratings, but on Trust this server? click Trust and Join (grey), since green is Don't Trust. Then use state or screenshot. ")
 }
 
 func joinURI(addr string) string {
