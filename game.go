@@ -24,6 +24,7 @@ type instance struct {
 	done    chan struct{}
 	scale   float64
 	fpsCap  int
+	unused  bool // closed because nobody used it
 
 	mu      sync.Mutex
 	log     []string
@@ -210,11 +211,15 @@ func (i *instance) stop(grace time.Duration) {
 	if !i.alive() {
 		return
 	}
-	i.sock.send("quit", nil)
+	go i.sock.send("quit", nil) // a hung client never answers
 	select {
 	case <-i.done:
 	case <-time.After(grace):
 		i.kill()
+		select {
+		case <-i.done:
+		case <-time.After(10 * time.Second): // something it started keeps its output open
+		}
 	}
 	i.sock.close()
 }
@@ -224,6 +229,9 @@ func (i *instance) kill() {
 		i.cmd.Process.Kill()
 	}
 }
+
+// answerTimeout keeps a call to a hung game from counting as use for ever.
+const answerTimeout = 2 * time.Minute
 
 type agentSocket struct {
 	conn    net.Conn
@@ -275,18 +283,26 @@ func (s *agentSocket) send(cmd string, args map[string]any) (map[string]any, err
 		return nil, errors.New("agent socket closed")
 	}
 	s.nextID++
-	msg["id"], msg["cmd"] = s.nextID, cmd
-	s.pending[s.nextID] = ch
+	id := s.nextID
+	msg["id"], msg["cmd"] = id, cmd
+	s.pending[id] = ch
 	s.mu.Unlock()
 	b, _ := json.Marshal(msg)
 	if _, err := s.conn.Write(append(b, '\n')); err != nil {
 		return nil, err
 	}
-	res, ok := <-ch
-	if !ok {
-		return nil, errors.New("agent socket closed")
+	select {
+	case res, ok := <-ch:
+		if !ok {
+			return nil, errors.New("agent socket closed")
+		}
+		return res, nil
+	case <-time.After(answerTimeout):
+		s.mu.Lock()
+		delete(s.pending, id)
+		s.mu.Unlock()
+		return nil, fmt.Errorf("the game didn't answer within %s; stop it and launch it again", answerTimeout)
 	}
-	return res, nil
 }
 
 func (s *agentSocket) call(cmd string, args map[string]any) (map[string]any, error) {
