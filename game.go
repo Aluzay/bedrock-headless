@@ -210,7 +210,7 @@ func (i *instance) stop(grace time.Duration) {
 	if !i.alive() {
 		return
 	}
-	i.sock.send("quit", nil)
+	go i.sock.send("quit", nil) // a hung client never answers
 	select {
 	case <-i.done:
 	case <-time.After(grace):

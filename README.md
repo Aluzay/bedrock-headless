@@ -73,6 +73,10 @@ in the world, or a screenshot of where it stopped. They know which prompt is up 
 screen reader, which bedrock-headless turns on; `speech` shows what it said. `launch` with its own
 `data_dir` runs another bot with its own login.
 
+After 5 minutes without a tool call, every running game is closed, because a game keeps its machine
+busy even at the menu. A call still in progress counts as use (`wait` too). The next tool that needs
+the game says so, and `launch` starts it again.
+
 ```json
 { "mcpServers": { "minecraft": { "command": "bedrock-headless", "args": ["mcp"] } } }
 ```

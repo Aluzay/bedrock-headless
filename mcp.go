@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"sync"
 	"time"
 )
@@ -29,6 +30,9 @@ func (a args) num(k string, d float64) float64 {
 func (a args) has(k string) bool { _, ok := a[k]; return ok }
 
 const joinTimeout = 150 * time.Second
+
+// unusedLimit is how long the game runs without a tool call before it is closed.
+const unusedLimit = 5 * time.Minute
 
 const instanceProp = `"instance":{"type":"string","description":"Instance id; defaults to the most recently launched"}`
 
@@ -95,11 +99,22 @@ type server struct {
 	mu      sync.Mutex
 	insts   map[string]*instance
 	current string
+	calls   int        // tool calls in progress
+	used    time.Time  // the end of the last one
+	closed  bool       // the game was closed for being unused, and not launched since
+	closing sync.Mutex // held until it has exited, so a new one doesn't share its data dir
 }
+
+var errClosed = fmt.Errorf("the game was closed after %.0f minutes without a tool call; call launch to start it again", unusedLimit.Minutes())
 
 func serveMCP(ctx context.Context, cfg *config, in io.Reader, out io.Writer) error {
 	s := &server{cfg: cfg, insts: map[string]*instance{}}
 	defer s.stopAll()
+	go func() {
+		for now := range time.Tick(10 * time.Second) {
+			s.closeUnused(now)
+		}
+	}()
 	var wmu sync.Mutex
 	write := func(v any) {
 		b, _ := json.Marshal(v)
@@ -182,6 +197,15 @@ func (s *server) handle(method string, params json.RawMessage) (any, error) {
 		}
 		for _, t := range tools {
 			if t.name == p.Name {
+				s.mu.Lock()
+				s.calls++
+				s.mu.Unlock()
+				defer func() {
+					s.mu.Lock()
+					s.calls--
+					s.used = time.Now()
+					s.mu.Unlock()
+				}()
 				return toolResult(t.run(s, p.Arguments)), nil
 			}
 		}
@@ -213,6 +237,9 @@ func (s *server) pick(a args) (*instance, error) {
 	if id == "" {
 		id = s.current
 	}
+	if s.closed {
+		return nil, errClosed
+	}
 	inst := s.insts[id]
 	if inst == nil || !inst.alive() {
 		if id == "" {
@@ -236,6 +263,8 @@ func (s *server) launch(a args) (any, error) {
 	if id == "" {
 		id = "main"
 	}
+	s.closing.Lock()
+	s.closing.Unlock()
 	s.mu.Lock()
 	if old := s.insts[id]; old != nil && old.alive() {
 		s.mu.Unlock()
@@ -251,7 +280,7 @@ func (s *server) launch(a args) (any, error) {
 		return nil, err
 	}
 	s.mu.Lock()
-	s.insts[id], s.current = inst, id
+	s.insts[id], s.current, s.closed = inst, id, false
 	s.mu.Unlock()
 	addr := a.str("server")
 	if wait, ok := a["wait_for_menu"].(bool); !ok || wait || addr != "" {
@@ -288,15 +317,39 @@ func (s *server) stop(a args) (any, error) {
 	return map[string]any{"stopped": inst.id}, nil
 }
 
+// closeUnused quits every client once no tool call has been in progress for unusedLimit: a game
+// always renders, so one that nobody uses would keep its machine busy.
+func (s *server) closeUnused(now time.Time) {
+	s.closing.Lock()
+	defer s.closing.Unlock()
+	s.mu.Lock()
+	running := false
+	for _, inst := range s.insts {
+		running = running || inst.alive()
+	}
+	if !running || s.calls > 0 || now.Sub(s.used) < unusedLimit {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	insts := maps.Clone(s.insts)
+	s.mu.Unlock()
+	stopInstances(insts, 35*time.Second)
+}
+
 func (s *server) stopAll() {
 	s.mu.Lock()
 	insts := s.insts
 	s.insts = map[string]*instance{}
 	s.mu.Unlock()
+	stopInstances(insts, 5*time.Second)
+}
+
+func stopInstances(insts map[string]*instance, grace time.Duration) {
 	var wg sync.WaitGroup
 	for _, inst := range insts {
 		wg.Add(1)
-		go func() { defer wg.Done(); inst.stop(5 * time.Second) }()
+		go func() { defer wg.Done(); inst.stop(grace) }()
 	}
 	wg.Wait()
 }
