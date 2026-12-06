@@ -101,8 +101,7 @@ type server struct {
 	current string
 	calls   int        // tool calls in progress
 	used    time.Time  // the end of the last one
-	closed  bool       // the game was closed for being unused, and not launched since
-	closing sync.Mutex // held until it has exited, so a new one doesn't share its data dir
+	closing sync.Mutex // held while unused games exit, so a new one doesn't share its data dir
 }
 
 var errClosed = fmt.Errorf("the game was closed after %.0f minutes without a tool call; call launch to start it again", unusedLimit.Minutes())
@@ -237,10 +236,10 @@ func (s *server) pick(a args) (*instance, error) {
 	if id == "" {
 		id = s.current
 	}
-	if s.closed {
+	inst := s.insts[id]
+	if inst != nil && inst.unused {
 		return nil, errClosed
 	}
-	inst := s.insts[id]
 	if inst == nil || !inst.alive() {
 		if id == "" {
 			return nil, errors.New("no running instance; call launch first")
@@ -280,7 +279,7 @@ func (s *server) launch(a args) (any, error) {
 		return nil, err
 	}
 	s.mu.Lock()
-	s.insts[id], s.current, s.closed = inst, id, false
+	s.insts[id], s.current = inst, id
 	s.mu.Unlock()
 	addr := a.str("server")
 	if wait, ok := a["wait_for_menu"].(bool); !ok || wait || addr != "" {
@@ -323,16 +322,14 @@ func (s *server) closeUnused(now time.Time) {
 	s.closing.Lock()
 	defer s.closing.Unlock()
 	s.mu.Lock()
-	running := false
-	for _, inst := range s.insts {
-		running = running || inst.alive()
-	}
-	if !running || s.calls > 0 || now.Sub(s.used) < unusedLimit {
+	if s.calls > 0 || now.Sub(s.used) < unusedLimit {
 		s.mu.Unlock()
 		return
 	}
-	s.closed = true
 	insts := maps.Clone(s.insts)
+	for _, inst := range insts {
+		inst.unused = inst.unused || inst.alive()
+	}
 	s.mu.Unlock()
 	stopInstances(insts, 35*time.Second)
 }

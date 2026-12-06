@@ -24,6 +24,7 @@ type instance struct {
 	done    chan struct{}
 	scale   float64
 	fpsCap  int
+	unused  bool // closed because nobody used it
 
 	mu      sync.Mutex
 	log     []string
@@ -215,6 +216,7 @@ func (i *instance) stop(grace time.Duration) {
 	case <-i.done:
 	case <-time.After(grace):
 		i.kill()
+		<-i.done
 	}
 	i.sock.close()
 }
