@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"strings"
@@ -64,7 +65,8 @@ func (i *instance) speech(since int) ([]narration, int, error) {
 }
 
 func (i *instance) speechSeq() int {
-	_, seq, _ := i.speech(1 << 62)
+	// Keep the upstream sentinel on 64-bit hosts, but fit a 32-bit controller.
+	_, seq, _ := i.speech(int(min(int64(math.MaxInt), int64(1)<<62)))
 	return seq
 }
 

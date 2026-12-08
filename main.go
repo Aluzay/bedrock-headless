@@ -24,6 +24,7 @@ const usage = `bedrock-headless runs Minecraft Bedrock off-screen for agents.
   bedrock-headless account use NAME    sign in as NAME on the next launch
   bedrock-headless account remove NAME
   bedrock-headless mcp                 serve the MCP tools on stdin/stdout
+  bedrock-headless doctor              report platform and client availability (no login)
 
 Everything lives in one directory: --dir, $BEDROCK_HEADLESS_DIR or ~/.config/bedrock-headless.
 Copy it to move to another machine.
@@ -56,6 +57,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	switch {
+	case args[0] == "doctor" && len(args) == 1:
+		err = doctor(cfg, os.Stdout)
 	case args[0] == "login" && len(args) == 2 && args[1] == "google":
 		err = loginGoogle(ctx, cfg)
 	case args[0] == "download" && len(args) <= 2:

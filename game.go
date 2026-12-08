@@ -49,6 +49,9 @@ type launchOptions struct {
 }
 
 func launch(cfg *config, o launchOptions) (*instance, error) {
+	if err := checkGamePlatform(); err != nil {
+		return nil, err
+	}
 	versions := installedVersions(cfg)
 	if o.version == "" && len(versions) > 0 {
 		o.version = versions[0]

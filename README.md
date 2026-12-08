@@ -1,5 +1,8 @@
 # bedrock-headless
 
+Windows fork status: the Go controller builds on Windows; the game backend does
+not run natively yet. See [WINDOWS.md](WINDOWS.md) for build steps and blockers.
+
 Run Minecraft Bedrock off-screen so agents can play it through MCP tools.
 
 It is one small Go program, `bedrock-headless`, plus the game client from
